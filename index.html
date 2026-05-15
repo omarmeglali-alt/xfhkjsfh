@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Track Racing</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #87CEEB; 
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+        }
+        #ui-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass through to the game */
+        }
+        .panel {
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            border: 2px solid #555;
+            position: absolute;
+        }
+        #speedometer {
+            bottom: 30px;
+            right: 30px;
+            font-size: 24px;
+            font-weight: bold;
+            text-align: center;
+            width: 120px;
+        }
+        #speed-value {
+            font-size: 48px;
+            color: #00ff88;
+            display: block;
+            margin-top: 10px;
+        }
+        #controls-info {
+            top: 20px;
+            left: 20px;
+            font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <div class="panel" id="controls-info">
+            <strong>CONTROLS:</strong><br><br>
+            W / Up : Accelerate<br>
+            S / Down : Brake/Reverse<br>
+            A / Left : Steer Left<br>
+            D / Right : Steer Right
+        </div>
+        <div class="panel" id="speedometer">
+            KM/H
+            <span id="speed-value">0</span>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script>
+        // 1. SCENE SETUP
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x5ca8d9); // Brighter sky
+        scene.fog = new THREE.Fog(0x5ca8d9, 50, 300);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        // 2. LIGHTING
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+        
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(100, 150, 50);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 0.5;
+        dirLight.shadow.camera.far = 500;
+        dirLight.shadow.camera.left = -150;
+        dirLight.shadow.camera.right = 150;
+        dirLight.shadow.camera.top = 150;
+        dirLight.shadow.camera.bottom = -150;
+        scene.add(dirLight);
+
+        // 3. ENVIRONMENT (Grass & Race Track)
+        // Grass Ground
+        const grassGeo = new THREE.PlaneGeometry(1000, 1000);
+        const grassMat = new THREE.MeshStandardMaterial({ color: 0x3d8c40, roughness: 1 });
+        const grass = new THREE.Mesh(grassGeo, grassMat);
+        grass.rotation.x = -Math.PI / 2;
+        grass.receiveShadow = true;
+        scene.add(grass);
+
+        // Circular Race Track
+        const trackGeo = new THREE.RingGeometry(80, 130, 64);
+        const trackMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 }); // Dark asphalt
+        const track = new THREE.Mesh(trackGeo, trackMat);
+        track.rotation.x = -Math.PI / 2;
+        track.position.y = 0.1; // Slightly above grass to prevent flickering
+        track.receiveShadow = true;
+        scene.add(track);
+
+        // Track curbs/boundaries (Inner and Outer)
+        const createCurb = (radius) => {
+            const curbGeo = new THREE.TorusGeometry(radius, 1, 16, 100);
+            const curbMat = new THREE.MeshStandardMaterial({ color: 0xdd1111 }); // Red curb
+            const curb = new THREE.Mesh(curbGeo, curbMat);
+            curb.rotation.x = -Math.PI / 2;
+            curb.position.y = 0.2;
+            scene.add(curb);
+        };
+        createCurb(79);  // Inner boundary
+        createCurb(131); // Outer boundary
+
+        // Starting Line
+        const startLineGeo = new THREE.PlaneGeometry(50, 4);
+        const startLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        const startLine = new THREE.Mesh(startLineGeo, startLineMat);
+        startLine.rotation.x = -Math.PI / 2;
+        startLine.position.set(105, 0.15, 0); // Positioned on the track
+        scene.add(startLine);
+
+        // 4. CAR MODEL
+        const carContainer = new THREE.Group();
+        scene.add(carContainer);
+
+        function createCarGeometry() {
+            const group = new THREE.Group();
+            
+            // Red Sports Car Body
+            const bodyGeo = new THREE.BoxGeometry(2.2, 0.8, 4.8);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0xcc0000, roughness: 0.2, metalness: 0.6 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.6; 
+            body.castShadow = true;
+            group.add(body);
+
+            // Black Windows/Roof
+            const cabinGeo = new THREE.BoxGeometry(1.8, 0.6, 2.2);
+            const cabinMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.1, metalness: 0.8 }); 
+            const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+            cabin.position.y = 1.3;
+            cabin.position.z = -0.4;
+            cabin.castShadow = true;
+            group.add(cabin);
+
+            // Spoiler
+            const spoilerGeo = new THREE.BoxGeometry(2.0, 0.1, 0.5);
+            const spoiler = new THREE.Mesh(spoilerGeo, bodyMat);
+            spoiler.position.set(0, 1.2, 2.2);
+            spoiler.castShadow = true;
+            group.add(spoiler);
+            
+            const strutGeo = new THREE.BoxGeometry(0.1, 0.4, 0.2);
+            const strutL = new THREE.Mesh(strutGeo, cabinMat);
+            strutL.position.set(0.6, 1.0, 2.2);
+            group.add(strutL);
+            const strutR = new THREE.Mesh(strutGeo, cabinMat);
+            strutR.position.set(-0.6, 1.0, 2.2);
+            group.add(strutR);
+
+            // Wheels
+            const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
+            const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.4, 16);
+            
+            const positions = [
+                [1.2, 0.5, 1.5],   // Back Left
+                [-1.2, 0.5, 1.5],  // Back Right
+                [1.2, 0.5, -1.5],  // Front Left
+                [-1.2, 0.5, -1.5]  // Front Right
+            ];
+
+            positions.forEach(pos => {
+                const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+                wheel.rotation.z = Math.PI / 2; 
+                wheel.position.set(pos[0], pos[1], pos[2]);
+                wheel.castShadow = true;
+                group.add(wheel);
+            });
+
+            return group;
+        }
+
+        carContainer.add(createCarGeometry());
+        
+        // Start car on the starting line
+        carContainer.position.set(105, 0, 0);
+
+        // 5. PHYSICS & CONTROLS
+        let speed = 0;
+        const maxSpeed = 1.8; // Faster for the track
+        const acceleration = 0.03;
+        const friction = 0.97; // Less friction for gliding
+        const rotationSpeed = 0.035;
+
+        const keys = { w: false, a: false, s: false, d: false, ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+
+        window.addEventListener('keydown', (e) => { if (e.key in keys) keys[e.key] = true; });
+        window.addEventListener('keyup', (e) => { if (e.key in keys) keys[e.key] = false; });
+
+        const speedUI = document.getElementById('speed-value');
+
+        // 6. ANIMATION LOOP
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Acceleration
+            if (keys.w || keys.ArrowUp) speed += acceleration;
+            if (keys.s || keys.ArrowDown) speed -= acceleration * 1.5; // Stronger brakes
+
+            // Speed Limits
+            if (speed > maxSpeed) speed = maxSpeed;
+            if (speed < -maxSpeed / 2) speed = -maxSpeed / 2;
+
+            // Friction drag
+            speed *= friction;
+
+            // Steering Logic
+            if (Math.abs(speed) > 0.05) {
+                const direction = speed > 0 ? 1 : -1; 
+                if (keys.a || keys.ArrowLeft) carContainer.rotation.y += rotationSpeed * direction;
+                if (keys.d || keys.ArrowRight) carContainer.rotation.y -= rotationSpeed * direction;
+            }
+
+            // Update Car Position
+            carContainer.position.x -= Math.sin(carContainer.rotation.y) * speed;
+            carContainer.position.z -= Math.cos(carContainer.rotation.y) * speed;
+
+            // Update UI Speedometer (converting internal speed to a fake KM/H)
+            const displaySpeed = Math.floor(Math.abs(speed) * 120);
